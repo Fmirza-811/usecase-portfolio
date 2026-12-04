@@ -1469,6 +1469,9 @@ function UseCasePortfolioAppInner() {
               <Link href="/ai-tools" className="inline-flex h-10 items-center rounded-full bg-accent/10 px-4 text-sm font-medium text-accent-deep transition hover:bg-accent/15">
                 AI Tool Tracker
               </Link>
+              <Link href="/nexa-usage" className="inline-flex h-10 items-center rounded-full bg-accent/10 px-4 text-sm font-medium text-accent-deep transition hover:bg-accent/15">
+                NEXA Usage
+              </Link>
               <Button variant="outline" size="icon" onClick={() => void loadData()} disabled={loading} type="button" aria-label="Refresh">
                 <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
               </Button>
