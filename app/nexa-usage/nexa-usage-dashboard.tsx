@@ -3,26 +3,25 @@
 import React, { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
-import data from './nexa-usage.json';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
+import snapshotData from './nexa-usage.json';
 
 // NEXA usage dashboard. The numbers come from nexa-usage.json, a snapshot
 // pulled from Langfuse (Nexa-Prod project, production) by an extraction script
 // run in a signed-in browser. A weekly scheduled task refreshes the file and
-// commits it, which redeploys the site. Counts are cumulative from go-live
-// (30 Nov 2026 00:00 PKT). Daily rows are grouped by UTC day.
+// commits it, which redeploys the site. "Refresh now" pulls the same figures
+// live from /api/nexa-usage for this viewer only; it doesn't change the file.
+// Counts are cumulative from go-live (30 Nov 2026 00:00 PKT). Daily rows are
+// grouped by UTC day.
 
-type Summary = (typeof data.summary)[number];
-type Daily = (typeof data.daily)[number];
-
-const s: Summary = data.summary[0];
-const daily: Daily[] = data.daily;
+type NexaData = typeof snapshotData;
+type Daily = NexaData['daily'][number];
 
 const int = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
 const short = (n: number) =>
   n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}K` : int(n);
 const dayLabel = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
-const snapshot = new Date(s.snapshot_at).toLocaleString('en-GB', {
+const pkt = (iso: string) => new Date(iso).toLocaleString('en-GB', {
   day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Karachi',
 });
 
@@ -137,14 +136,43 @@ function LatencyLines({ rows }: { rows: Daily[] }) {
 }
 
 export function NexaUsageDashboard() {
+  const [data, setData] = useState<NexaData>(snapshotData);
+  const [live, setLive] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const s = data.summary[0];
+  const daily = data.daily;
+
+  async function refresh() {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/nexa-usage', { cache: 'no-store' });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.summary?.length) throw new Error(body?.error || `Refresh failed (${res.status})`);
+      setData(body as NexaData);
+      setLive(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Refresh failed');
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-canvas p-4 md:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Image src="/transcend-logo.png" alt="Transcend AI Labs" width={381} height={134} priority className="h-7 w-auto" />
-          <Link href="/" className="inline-flex h-10 items-center gap-2 rounded-full border border-hairline bg-white px-4 text-sm font-medium text-ink hover:bg-[#FAFAFA]">
-            <ArrowLeft className="h-4 w-4" /> Use cases
-          </Link>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => void refresh()} disabled={refreshing}
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-accent/10 px-4 text-sm font-medium text-accent-deep transition hover:bg-accent/15 disabled:opacity-60">
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /> {refreshing ? 'Refreshing…' : 'Refresh now'}
+            </button>
+            <Link href="/" className="inline-flex h-10 items-center gap-2 rounded-full border border-hairline bg-white px-4 text-sm font-medium text-ink hover:bg-[#FAFAFA]">
+              <ArrowLeft className="h-4 w-4" /> Use cases
+            </Link>
+          </div>
         </div>
 
         <div className="max-w-3xl">
@@ -152,7 +180,10 @@ export function NexaUsageDashboard() {
           <p className="mt-2 text-base leading-6 text-ink-secondary">
             Since NEXA went live on 30 Nov, <span className="font-semibold text-ink">{int(s.users)} employees</span> have handled HR queries in Teams without going to HR or the HRIS portal, asking <span className="font-semibold text-ink">{int(s.questions)} questions</span>. The top use is {data.categories[0]?.category.toLowerCase()}.
           </p>
-          <p className="mt-1 text-xs text-ink-tertiary">Langfuse, Nexa-Prod project. Snapshot {snapshot} PKT, refreshed weekly.</p>
+          <p className="mt-1 text-xs text-ink-tertiary">
+            Langfuse, Nexa-Prod project. {live ? `Live as of ${pkt(s.snapshot_at)} PKT.` : `Snapshot ${pkt(s.snapshot_at)} PKT, refreshed weekly.`}
+          </p>
+          {error && <p role="alert" className="mt-2 text-xs text-[#C4384A]">Couldn&apos;t refresh from Langfuse: {error} Showing the {live ? 'last live pull' : 'weekly snapshot'}.</p>}
         </div>
 
         <section className="space-y-4">
@@ -160,7 +191,7 @@ export function NexaUsageDashboard() {
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
             <Kpi label="Employees using NEXA" value={int(s.users)} note="unique users since launch" />
             <Kpi label="Questions answered" value={int(s.questions)} note={`in ${int(s.sessions)} sessions`} />
-            <Kpi label="Live HRIS lookups" value={int(s.hris_lookups)} note="leave, attendance, perks, profile" />
+            <Kpi label="Live HRIS lookups" value={int(s.hris_lookups)} note="leave, attendance, perks, profile and more" />
             <Kpi label="HR policy searches" value={int(s.policy_searches)} note="from department SharePoint sites" />
             <Kpi label="Requests started in Teams" value={int(s.self_service_requests)} note={`plus ${int(s.manager_approvals)} approval forms opened`} />
             <Kpi label="Came back another day" value={int(s.returning_users)} note={`${Math.round(s.returning_pct)}% of users; median ${s.median_questions_per_user} questions each`} />
@@ -208,7 +239,7 @@ export function NexaUsageDashboard() {
             </Card>
             <Card title="Models" subtitle="Calls, tokens and median call time.">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs tabular-nums">
+                <table className="w-full min-w-[420px] text-left text-xs tabular-nums [&_td]:pr-4 [&_td:last-child]:pr-0 [&_th]:pr-4 [&_th:last-child]:pr-0 [&_td]:whitespace-nowrap">
                   <thead className="text-ink-tertiary"><tr><th className="py-2 font-medium">Model</th><th className="py-2 text-right font-medium">Calls</th><th className="py-2 text-right font-medium">Tokens</th><th className="py-2 text-right font-medium">Median ms</th></tr></thead>
                   <tbody>
                     {data.models.map((m) => (
@@ -221,7 +252,7 @@ export function NexaUsageDashboard() {
           </div>
           <Card title="Every tool NEXA called" subtitle="Sorted by calls. Median times over 5 seconds are highlighted.">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs tabular-nums">
+              <table className="w-full min-w-[640px] text-left text-xs tabular-nums [&_td]:pr-4 [&_td:last-child]:pr-0 [&_th]:pr-4 [&_th:last-child]:pr-0 [&_td]:whitespace-nowrap">
                 <thead className="text-ink-tertiary"><tr><th className="py-2 font-medium">Tool</th><th className="py-2 font-medium">HR area</th><th className="py-2 font-medium">Type</th><th className="py-2 text-right font-medium">Calls</th><th className="py-2 text-right font-medium">Median ms</th></tr></thead>
                 <tbody>
                   {data.tools.map((t) => (
